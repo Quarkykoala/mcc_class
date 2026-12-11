@@ -17,6 +17,8 @@ import { analyticsRoutes } from './routes/analytics';
 import { attachmentsRoutes } from './routes/attachments';
 import { autoRoutingRoutes } from './routes/auto-routing';
 import { healthRoutes } from './routes/health';
+import { ctrackJobsRoutes } from './routes/ctrack-jobs';
+import { authenticateCTrackPost, renderCTrackHandoffPage } from './ctrack-auth';
 
 dotenv.config({ path: resolve(__dirname, '../.env') });
 
@@ -38,7 +40,21 @@ const corsOptions = {
 
 app.use(cors(corsOptions));
 app.options('*', cors(corsOptions));
+app.use(express.urlencoded({ extended: true, limit: '64kb' }));
 app.use(express.json({ limit: '12mb' }));
+
+const ctrackHandoffHandler = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+        const session = await authenticateCTrackPost(req.body ?? {});
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.send(renderCTrackHandoffPage(session));
+    } catch (err) {
+        next(err);
+    }
+};
+
+app.post('/', ctrackHandoffHandler);
+app.post('/api/ctrack/handoff', ctrackHandoffHandler);
 
 app.get('/', (_req, res) => {
     res.send(`API is running. Use <a href="${clientUrl}">${clientUrl}</a> for the web app.`);
@@ -64,6 +80,7 @@ app.use('/api', tagsAdminRoutes());
 app.use('/api', analyticsRoutes());
 app.use('/api', attachmentsRoutes());
 app.use('/api', autoRoutingRoutes());
+app.use('/api', ctrackJobsRoutes());
 
 
 app.use((err: any, req: Request, res: Response, _next: NextFunction) => {

@@ -17,6 +17,7 @@ export const createOrUpdateLetterSchema = z.object({
     signature_name: z.string().optional().nullable(),
     signature_title: z.string().optional().nullable(),
     template_key: z.string().optional().nullable(),
+    source_metadata: z.record(z.unknown()).optional(),
     department_id: uuidOrEmpty,
     committee_id: uuidOrEmpty,
 });

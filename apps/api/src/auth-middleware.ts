@@ -22,6 +22,19 @@ const isLocalDevRequest = (req: Request) => {
 const DEMO_USER_ID = '00000000-0000-0000-0000-000000000001';
 const DEMO_ROLES = ['ADMIN', 'APPROVER', 'ISSUER'];
 
+const isAppAuthDisabled = () => process.env.REQUIRE_APP_AUTH !== 'true';
+
+const attachTrustedModuleUser = async (req: Request) => {
+    if (await attachFirstAvailableUser(req)) {
+        return;
+    }
+
+    req.user = {
+        id: DEMO_USER_ID,
+        roles: DEMO_ROLES
+    };
+};
+
 const attachFirstAvailableUser = async (req: Request): Promise<boolean> => {
     const users = await query<{ id: string }>('SELECT id FROM users ORDER BY id ASC LIMIT 1');
     if (users.length === 0) {
@@ -50,6 +63,11 @@ export const authMiddleware = () => async (
     next: NextFunction
 ) => {
     const authHeader = req.headers.authorization;
+
+    if (isAppAuthDisabled() && !authHeader) {
+        await attachTrustedModuleUser(req);
+        return next();
+    }
 
     if (process.env.DEMO_MODE === 'true' && !authHeader) {
         if (await attachFirstAvailableUser(req)) {

@@ -12,6 +12,25 @@ type ApproverOption = {
   label: string;
   roles: string[];
 };
+type CTrackCompany = {
+  id: number;
+  companycode: string;
+  companyname: string;
+  databasename: string;
+};
+type CTrackJobType = 'Import' | 'Export';
+type CTrackJobDraft = {
+  job_reference: string;
+  title: string;
+  subject: string;
+  to_text: string;
+  content: string;
+  source: {
+    type: 'Import' | 'Export';
+    party_name: string;
+    counterparty_name: string;
+  }
+};
 
 type Props = {
   selectedId: string | null;
@@ -24,7 +43,7 @@ type Props = {
   hasMore?: boolean;
   onLoadMore?: () => Promise<void>;
   loadingMore?: boolean;
-  onCreateOrUpdate: (payload: any) => Promise<void>;
+  onCreateOrUpdate: (payload: any) => Promise<any>;
   onRoute: (id: string, payload: any) => Promise<void>;
   onSubmit: (id: string) => Promise<void>;
   onApprove: (id: string, comment?: string) => Promise<void>;
@@ -75,6 +94,13 @@ export function LetterWorkspace({ selectedId, onSelectLetter, letters, tags, app
   const [selectedLibraryAttachmentId, setSelectedLibraryAttachmentId] = useState('');
   const [isUploading, setIsUploading] = useState(false);
   const [isLinkingAttachment, setIsLinkingAttachment] = useState(false);
+  const [ctrackCompanies, setCTrackCompanies] = useState<CTrackCompany[]>([]);
+  const [selectedCTrackCompany, setSelectedCTrackCompany] = useState('');
+  const [ctrackJobType, setCTrackJobType] = useState<CTrackJobType>('Import');
+  const [ctrackJobNumber, setCTrackJobNumber] = useState('');
+  const [ctrackLookupMessage, setCTrackLookupMessage] = useState<string | null>(null);
+  const [isCTrackLookupLoading, setIsCTrackLookupLoading] = useState(false);
+  const [isCTrackDraftCreating, setIsCTrackDraftCreating] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const selectedLetter = letters.find((letter) => letter.id === selectedId) ?? null;
@@ -284,6 +310,148 @@ export function LetterWorkspace({ selectedId, onSelectLetter, letters, tags, app
     void fetchLibraryAttachments();
   }, []);
 
+  React.useEffect(() => {
+    const fetchCTrackCompanies = async () => {
+      const token = auth.getAccessToken();
+      if (!token) return;
+      try {
+        const res = await fetch(`${API_BASE}/ctrack/companies`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          setCTrackCompanies(data);
+          const first = data.find((item): item is CTrackCompany =>
+            typeof item?.databasename === 'string' && item.databasename.length > 0
+          );
+          if (first) setSelectedCTrackCompany((current) => current || first.databasename);
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    };
+    void fetchCTrackCompanies();
+  }, []);
+
+  const fetchCTrackDraft = async (): Promise<CTrackJobDraft | null> => {
+    if (!selectedCTrackCompany || !ctrackJobNumber.trim()) {
+      setCTrackLookupMessage('Select company and enter a job number.');
+      return null;
+    }
+
+    try {
+      const token = auth.getAccessToken();
+      if (!token) {
+        setCTrackLookupMessage('CTrack session is missing.');
+        return null;
+      }
+      const params = new URLSearchParams({
+        databasename: selectedCTrackCompany,
+        jobType: ctrackJobType,
+        jobNumber: ctrackJobNumber.trim(),
+      });
+      const res = await fetch(`${API_BASE}/ctrack/jobs/lookup?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        setCTrackLookupMessage(typeof body?.error === 'string' ? body.error : 'CTrack job lookup failed.');
+        return null;
+      }
+      return await res.json() as CTrackJobDraft;
+    } catch (error) {
+      setCTrackLookupMessage(error instanceof Error ? error.message : 'CTrack job lookup failed.');
+      return null;
+    }
+  };
+
+  const applyCTrackDraft = (draft: CTrackJobDraft) => {
+      setJobReference(draft.job_reference || ctrackJobNumber.trim());
+      setTitle(draft.title || title);
+      setSubject(draft.subject || subject);
+      setToText(draft.to_text || toText);
+      setContent(draft.content || content);
+  };
+
+  const findExistingCTrackDraft = async (jobReference: string) => {
+    const token = auth.getAccessToken();
+    if (!token) return null;
+    const params = new URLSearchParams({
+      context: 'COMPANY',
+      search: jobReference,
+      page: '1',
+      limit: '10',
+    });
+    const res = await fetch(`${API_BASE}/letters?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return null;
+    const payload = await res.json();
+    const matches = Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : [];
+    return matches.find((letter: Letter) =>
+      letter?.status === 'DRAFT' && letter?.job_reference === jobReference
+    ) ?? null;
+  };
+
+  const handleCTrackLookup = async () => {
+    setCTrackLookupMessage(null);
+    setIsCTrackLookupLoading(true);
+    try {
+      const draft = await fetchCTrackDraft();
+      if (!draft) return;
+      applyCTrackDraft(draft);
+      setCTrackLookupMessage('CTrack job details applied. Review and save the draft.');
+    } finally {
+      setIsCTrackLookupLoading(false);
+    }
+  };
+
+  const handleCreateDraftFromCTrackJob = async () => {
+    setCTrackLookupMessage(null);
+    setIsCTrackDraftCreating(true);
+    try {
+      const draft = await fetchCTrackDraft();
+      if (!draft) return;
+      applyCTrackDraft(draft);
+      const jobReference = draft.job_reference || ctrackJobNumber.trim();
+      const existingDraft = await findExistingCTrackDraft(jobReference);
+      if (existingDraft?.id) {
+        onSelectLetter(existingDraft.id);
+        setCTrackLookupMessage('Existing draft for this CTrack job opened.');
+        return;
+      }
+      const created = await onCreateOrUpdate({
+        context: selectedLetter?.context ?? 'COMPANY',
+        content: draft.content || ' ',
+        title: draft.title || 'CTrack job letter',
+        to_text: draft.to_text || null,
+        cc_text: ccText.trim() || null,
+        subject: draft.subject || null,
+        signature_name: signatureName.trim() || currentUserLabel,
+        signature_title: signatureTitle.trim() || 'Authorized Signatory',
+        template_key: 'ctrack-job',
+        tag_ids: selectedTags,
+        job_reference: jobReference,
+        source_metadata: {
+          source: 'ctrack-job',
+          company_databasename: selectedCTrackCompany,
+          job_type: ctrackJobType,
+          job_number: ctrackJobNumber.trim(),
+          job_reference: jobReference,
+          party_name: draft.source.party_name || null,
+          counterparty_name: draft.source.counterparty_name || null,
+        }
+      });
+      if (created?.id) onSelectLetter(created.id);
+      setCTrackLookupMessage('Draft created from CTrack job. Review, then route or submit.');
+    } catch (error) {
+      setCTrackLookupMessage(error instanceof Error ? error.message : 'Failed to create draft from CTrack job.');
+    } finally {
+      setIsCTrackDraftCreating(false);
+    }
+  };
+
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     if (!selectedLetter?.id) return;
     const files = event.target.files;
@@ -382,6 +550,67 @@ export function LetterWorkspace({ selectedId, onSelectLetter, letters, tags, app
           )}
         </div>
         <div className="card-body pt-8 space-y-8">
+          <div className="p-6 rounded-xl bg-gray-50 border border-gray-100 space-y-4">
+            <div className="flex flex-col gap-1 md:flex-row md:items-center md:justify-between">
+              <p className="text-sm font-bold text-gray-700 uppercase">CTrack Job Auto-Populate</p>
+              <p className="text-[10px] text-gray-400 font-bold uppercase">Import / Export Job Lookup</p>
+            </div>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-[1.4fr_0.7fr_1fr_auto]">
+              <select
+                className="form-control text-sm"
+                value={selectedCTrackCompany}
+                onChange={(e) => setSelectedCTrackCompany(e.target.value)}
+                disabled={ctrackCompanies.length === 0 || isCTrackLookupLoading}
+              >
+                {ctrackCompanies.length === 0 ? (
+                  <option value="">No CTrack companies loaded</option>
+                ) : (
+                  ctrackCompanies.map((company) => (
+                    <option key={`${company.id}-${company.databasename}`} value={company.databasename}>
+                      {company.companyname || company.companycode}
+                    </option>
+                  ))
+                )}
+              </select>
+              <select
+                className="form-control text-sm"
+                value={ctrackJobType}
+                onChange={(e) => setCTrackJobType(e.target.value === 'Export' ? 'Export' : 'Import')}
+                disabled={isCTrackLookupLoading}
+              >
+                <option value="Import">Import</option>
+                <option value="Export">Export</option>
+              </select>
+              <input
+                value={ctrackJobNumber}
+                onChange={(e) => setCTrackJobNumber(e.target.value)}
+                placeholder="Job number"
+                className="form-control text-sm"
+                disabled={isCTrackLookupLoading}
+              />
+              <button
+                type="button"
+                className="btn btn-info btn-sm whitespace-nowrap"
+                onClick={() => void handleCTrackLookup()}
+                disabled={!selectedCTrackCompany || !ctrackJobNumber.trim() || isCTrackLookupLoading || isCTrackDraftCreating}
+              >
+                {isCTrackLookupLoading ? 'Loading...' : 'Apply Job'}
+              </button>
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => void handleCreateDraftFromCTrackJob()}
+              disabled={!selectedCTrackCompany || !ctrackJobNumber.trim() || isCTrackLookupLoading || isCTrackDraftCreating}
+            >
+              <i className="material-icons text-base mr-1">description</i>
+              {isCTrackDraftCreating ? 'Creating Draft...' : 'Create Draft from Job'}
+            </button>
+            {ctrackLookupMessage && (
+              <p className="text-xs font-bold text-gray-500">{ctrackLookupMessage}</p>
+            )}
+          </div>
+
           <div className="form-group">
             <input 
               value={title} 

@@ -1,4 +1,17 @@
-const API_BASE = import.meta.env.VITE_API_URL || (typeof window !== 'undefined' ? `${window.location.origin}/api` : 'http://localhost:3000/api');
+const configuredApiBase = import.meta.env.VITE_API_URL;
+
+const browserApiBase = () => {
+    if (typeof window === 'undefined') return 'http://localhost:3000/api';
+
+    const basePath = import.meta.env.BASE_URL || '/';
+    if (configuredApiBase === '/api' && basePath !== '/') {
+        return `${basePath.replace(/\/$/, '')}/api`;
+    }
+
+    return configuredApiBase || `${window.location.origin}/api`;
+};
+
+const API_BASE = browserApiBase();
 
 type AuthSession = {
     user: { id: string; email: string };
@@ -12,6 +25,16 @@ let currentSession: AuthSession | null = null;
 const listeners: Set<AuthChangeCallback> = new Set();
 
 const TOKEN_KEY = 'mcc_auth_token';
+const REQUIRE_CTRACK_HANDOFF = import.meta.env.VITE_REQUIRE_CTRACK_HANDOFF === 'true';
+const ALLOW_TRUSTED_MODULE = import.meta.env.VITE_ALLOW_TRUSTED_MODULE === 'true';
+const TRUSTED_MODULE_SESSION: AuthSession = {
+    user: {
+        id: '00000000-0000-0000-0000-000000000001',
+        email: 'mcc-module@ctrak.local',
+    },
+    access_token: '',
+    roles: ['ADMIN', 'APPROVER', 'ISSUER'],
+};
 
 function notifyListeners(event: string) {
     for (const cb of listeners) {
@@ -74,19 +97,37 @@ export const auth = {
     async getSession(): Promise<{ data: { session: AuthSession | null } }> {
         if (!currentSession) {
             currentSession = loadFromStorage();
-            if (currentSession) {
-                try {
-                    const res = await fetch(`${API_BASE}/me`, {
-                        headers: { Authorization: `Bearer ${currentSession.access_token}` },
-                    });
-                    if (!res.ok) {
-                        currentSession = null;
-                        saveToStorage(null);
-                    }
-                } catch {
+        }
+
+        if (import.meta.env.VITE_REQUIRE_APP_LOGIN !== 'true') {
+            if (currentSession?.access_token) {
+                notifyListeners('SIGNED_IN');
+                return { data: { session: currentSession } };
+            }
+            if (REQUIRE_CTRACK_HANDOFF && !ALLOW_TRUSTED_MODULE) {
+                currentSession = null;
+                saveToStorage(null);
+                notifyListeners('SIGNED_OUT');
+                return { data: { session: null } };
+            }
+            currentSession = TRUSTED_MODULE_SESSION;
+            saveToStorage(null);
+            notifyListeners('SIGNED_IN');
+            return { data: { session: currentSession } };
+        }
+
+        if (currentSession) {
+            try {
+                const res = await fetch(`${API_BASE}/me`, {
+                    headers: { Authorization: `Bearer ${currentSession.access_token}` },
+                });
+                if (!res.ok) {
                     currentSession = null;
                     saveToStorage(null);
                 }
+            } catch {
+                currentSession = null;
+                saveToStorage(null);
             }
         }
         return { data: { session: currentSession } };

@@ -6,6 +6,7 @@ import { AppShell } from './components/AppShell';
 import { MyTasks } from './components/MyTasks';
 import { API_BASE } from './lib/api';
 const isVerificationRoute = typeof window !== 'undefined' && window.location.pathname.includes('/verify/');
+const requiresCTrackHandoff = import.meta.env.VITE_REQUIRE_CTRACK_HANDOFF === 'true';
 const WORKSPACE_CONTEXT = 'COMPANY';
 const PAGE_SIZE = 50;
 
@@ -109,13 +110,17 @@ export default function App() {
 
   const authedFetch = async (path: string, options: RequestInit = {}) => {
     const token = auth.getAccessToken() ?? session?.access_token;
+    const headers = new Headers(options.headers);
+    headers.set('Content-Type', 'application/json');
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    } else {
+      headers.delete('Authorization');
+    }
+
     return fetch(`${API_BASE}${path}`, {
       ...options,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-        ...(options.headers || {})
-      }
+      headers
     });
   };
 
@@ -237,8 +242,14 @@ export default function App() {
           <p className="text-gray-500 font-medium">Auto-logging into demo...</p>
         ) : (
           <div className="bg-white p-8 rounded shadow max-w-sm w-full">
-            <h2 className="text-xl font-semibold mb-4">Authentication Required</h2>
-            <p className="text-gray-600 mb-6">Please log in to continue. (Auto-login is disabled in this environment)</p>
+            <h2 className="text-xl font-semibold mb-4">
+              {requiresCTrackHandoff ? 'Open from CTrack Dashboard' : 'Authentication Required'}
+            </h2>
+            <p className="text-gray-600 mb-6">
+              {requiresCTrackHandoff
+                ? 'MCC Letters requires the signed CTrack dashboard handoff. Please return to CTrack and open MCC Letters from the dashboard menu.'
+                : 'Please log in to continue. (Auto-login is disabled in this environment)'}
+            </p>
           </div>
         )}
       </div>
@@ -291,8 +302,11 @@ export default function App() {
           }}
           loadingMore={loadingMore}
           onCreateOrUpdate={async (payload) => {
-            await fetchOrThrow('/letters', { method: 'POST', body: JSON.stringify({ ...payload, context: payload?.context ?? WORKSPACE_CONTEXT }) });
+            const response = await fetchOrThrow('/letters', { method: 'POST', body: JSON.stringify({ ...payload, context: payload?.context ?? WORKSPACE_CONTEXT }) });
+            const savedLetter = await response.json();
             await refresh();
+            if (typeof savedLetter?.id === 'string') setSelectedLetterId(savedLetter.id);
+            return savedLetter;
           }}
           onRoute={async (id, payload) => { await fetchOrThrow(`/letters/${id}/routing`, { method: 'POST', body: JSON.stringify(payload) }); await refresh(); }}
           onSubmit={async (id) => { await fetchOrThrow(`/letters/${id}/submit`, { method: 'POST', body: JSON.stringify({}) }); await refresh(); }}

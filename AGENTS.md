@@ -41,6 +41,14 @@ This file provides guidance to WARP (warp.dev) when working with code in this re
 - `npm run db:smoke` (smoke test scripts)
 - `npm run cleanup` (demo data cleanup)
 
+## cPanel hosting memory
+- If the user says a project/app will be hosted on cPanel, read `docs/CPANEL_HOSTING_PLAYBOOK.md` before planning or deploying.
+- For the MCC Letters production incident trail, read `docs/CPANEL_PASSENGER_HANDOFF_MAHESH.md`.
+- Default cPanel posture: static frontend under `public_html/<appname>`, API on a local Node port, Apache `ProxyPass` only for dynamic paths, and explicit curl checks for health/API/assets before browser debugging.
+- Before cPanel upload or destructive sync, run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-mccletters-deploy-preflight.ps1`.
+- Root `/assets/...` references in built Vite HTML are a deploy blocker. Rebuild with the module base path instead of copying assets into the parent site's root assets folder.
+- Never run `rsync --delete` into `/home/ctrak/public_html/assets`; use it only against a module-owned folder such as `/home/ctrak/public_html/mccletters/`.
+
 ## Architecture and code flow
 ### API (`apps/api`)
 - Entry point is `apps/api/src/index.ts`, which defines all routes and mounts `auth-routes` before `authMiddleware`. After auth, most endpoints rely on role checks and the letter lifecycle state machine.

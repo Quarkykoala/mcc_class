@@ -9,18 +9,23 @@ export const approvalsRoutes = () => {
     router.get('/approvers', async (req: Request, res: Response) => {
         try {
             const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
-            const data = await query<{ user_id: string; role: string }>(
-                "SELECT user_id, role FROM user_roles WHERE role IN ('APPROVER', 'ADMIN')"
+            const data = await query<{ user_id: string; role: string; email: string | null }>(
+                `SELECT ur.user_id, ur.role, u.email
+                 FROM user_roles ur
+                 LEFT JOIN users u ON u.id = ur.user_id
+                 WHERE ur.role IN ('APPROVER', 'ADMIN')`
             );
             const grouped = new Map<string, Set<string>>();
+            const labels = new Map<string, string>();
             for (const row of data) {
                 if (!row.user_id || !row.role) continue;
                 const roles = grouped.get(row.user_id) ?? new Set<string>();
                 roles.add(row.role);
                 grouped.set(row.user_id, roles);
+                labels.set(row.user_id, row.email || row.user_id);
             }
             let approvers = Array.from(grouped.entries())
-                .map(([id, roles]) => ({ id, label: id, roles: Array.from(roles).sort() }))
+                .map(([id, roles]) => ({ id, label: labels.get(id) || id, roles: Array.from(roles).sort() }))
                 .sort((a, b) => a.label.localeCompare(b.label));
             if (search) {
                 approvers = approvers.filter((item) =>

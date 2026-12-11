@@ -13,6 +13,9 @@ if (process.env.NODE_ENV === 'production' && process.env.DEMO_MODE !== 'true' &&
 const JWT_EXPIRES_IN = (process.env.JWT_EXPIRES_IN || '7d') as jwt.SignOptions['expiresIn'];
 const DEMO_USER_ID = '00000000-0000-0000-0000-000000000001';
 const DEMO_EMAIL = 'admin@mcc.local';
+const TRUSTED_MODULE_EMAIL = 'mcc-module@ctrak.local';
+const TRUSTED_MODULE_ROLES = ['ADMIN', 'APPROVER', 'ISSUER'];
+const isAppAuthDisabled = () => process.env.REQUIRE_APP_AUTH !== 'true';
 
 export function signToken(userId: string): string {
     return jwt.sign({ sub: userId }, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
@@ -39,6 +42,18 @@ async function getFirstAvailableUser() {
     return {
         user,
         roles: roles.map((row) => row.role)
+    };
+}
+
+async function getTrustedModuleUser() {
+    const fallback = await getFirstAvailableUser();
+    if (fallback) {
+        return fallback;
+    }
+
+    return {
+        user: { id: DEMO_USER_ID, email: TRUSTED_MODULE_EMAIL },
+        roles: TRUSTED_MODULE_ROLES
     };
 }
 
@@ -159,6 +174,10 @@ const loginHandler = async (req: Request, res: Response) => {
 const meHandler = async (req: Request, res: Response) => {
     const authHeader = req.headers.authorization;
     if (!authHeader) {
+        if (isAppAuthDisabled()) {
+            return res.json(await getTrustedModuleUser());
+        }
+
         if (process.env.DEMO_MODE === 'true') {
             const fallback = await getFirstAvailableUser();
             if (fallback) {

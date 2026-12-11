@@ -151,7 +151,7 @@ export const lettersRoutes = () => {
             if (!parsed.success) {
                 return res.status(400).json({ error: parsed.error.errors[0]?.message || 'Invalid payload' });
             }
-            const { id, context, tag_ids, content, title, job_reference, to_text, cc_text, subject, signature_name, signature_title, template_key, department_id, committee_id } = parsed.data;
+            const { id, context, tag_ids, content, title, job_reference, to_text, cc_text, subject, signature_name, signature_title, template_key, source_metadata, department_id, committee_id } = parsed.data;
             if (!id && !context) {
                 return res.status(400).json({ error: 'context is required for new letters.' });
             }
@@ -242,15 +242,16 @@ export const lettersRoutes = () => {
                 }
 
                 const auditContext = context ?? currentLetter.context;
+                const updateMetadata = { context: auditContext, department_id: deptId, content_length: content.length, source_ip, source_metadata };
                 if (auditHasSourceIpColumn) {
                     await execute(
                         'INSERT INTO audit_logs (id, actor_id, action, entity_type, entity_id, metadata, source_ip) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                        [uuidv4(), userId, 'UPDATE', 'LETTER', id, JSON.stringify({ context: auditContext, department_id: deptId, content_length: content.length, source_ip }), source_ip]
+                        [uuidv4(), userId, 'UPDATE', 'LETTER', id, JSON.stringify(updateMetadata), source_ip]
                     );
                 } else {
                     await execute(
                         'INSERT INTO audit_logs (id, actor_id, action, entity_type, entity_id, metadata) VALUES (?, ?, ?, ?, ?, ?)',
-                        [uuidv4(), userId, 'UPDATE', 'LETTER', id, JSON.stringify({ context: auditContext, department_id: deptId, content_length: content.length, source_ip })]
+                        [uuidv4(), userId, 'UPDATE', 'LETTER', id, JSON.stringify(updateMetadata)]
                     );
                 }
 
@@ -291,15 +292,16 @@ export const lettersRoutes = () => {
                 }
 
                 await handleLetterVersionUpdate(newId, content, userId);
+                const createMetadata = { context: createContext, department_id: resolvedDeptId, tag_count: normalizedTags.length, source_ip, source_metadata };
                 if (auditHasSourceIpColumn) {
                     await execute(
                         'INSERT INTO audit_logs (id, actor_id, action, entity_type, entity_id, metadata, source_ip) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                        [uuidv4(), userId, 'CREATE', 'LETTER', newId, JSON.stringify({ context: createContext, department_id: resolvedDeptId, tag_count: normalizedTags.length, source_ip }), source_ip]
+                        [uuidv4(), userId, 'CREATE', 'LETTER', newId, JSON.stringify(createMetadata), source_ip]
                     );
                 } else {
                     await execute(
                         'INSERT INTO audit_logs (id, actor_id, action, entity_type, entity_id, metadata) VALUES (?, ?, ?, ?, ?, ?)',
-                        [uuidv4(), userId, 'CREATE', 'LETTER', newId, JSON.stringify({ context: createContext, department_id: resolvedDeptId, tag_count: normalizedTags.length, source_ip })]
+                        [uuidv4(), userId, 'CREATE', 'LETTER', newId, JSON.stringify(createMetadata)]
                     );
                 }
                 const created = await queryOne<any>('SELECT * FROM letters WHERE id = ?', [newId]);
@@ -430,12 +432,17 @@ export const lettersRoutes = () => {
                 );
                 if (!assignment) return res.status(403).json({ error: 'User is not assigned as an approver for this letter.' });
                 if (assignment.decision === 'APPROVED') return res.status(400).json({ error: 'Approval already recorded.' });
-            }
 
-            await execute(
-                'UPDATE letter_approver_assignments SET decision = ?, decided_at = NOW(), comment = ?, source_ip = ?, updated_at = NOW() WHERE letter_id = ? AND approver_id = ?',
-                ['APPROVED', comment ?? null, source_ip, id, userId]
-            );
+                await execute(
+                    'UPDATE letter_approver_assignments SET decision = ?, decided_at = NOW(), comment = ?, source_ip = ?, updated_at = NOW() WHERE letter_id = ? AND approver_id = ?',
+                    ['APPROVED', comment ?? null, source_ip, id, userId]
+                );
+            } else {
+                await execute(
+                    "UPDATE letter_approver_assignments SET decision = ?, decided_at = COALESCE(decided_at, NOW()), comment = COALESCE(comment, ?), source_ip = COALESCE(source_ip, ?), updated_at = NOW() WHERE letter_id = ? AND decision = 'PENDING'",
+                    ['APPROVED', comment ?? null, source_ip, id]
+                );
+            }
 
             await execute('INSERT INTO approvals (id, letter_id, approver_id, comment, source_ip) VALUES (?, ?, ?, ?, ?)',
                 [uuidv4(), id, userId, comment ?? null, source_ip]);
